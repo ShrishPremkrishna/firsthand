@@ -1,0 +1,6 @@
+# Used once you've told Codex you trust this folder.
+sandbox_mode = "workspace-write"
+web_search = "live"
+
+[sandbox_workspace_write]
+network_access = true

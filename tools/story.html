@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title><!--TITLE--></title>
+<style>
+:root { --paper: #fbfaf7; --ink: #1c1a17; --soft: #6f6a61; --line: #dcd7cc; --thread: #b3261e; --card: #fff; }
+@media (prefers-color-scheme: dark) { :root { --paper: #161513; --ink: #e9e5dc; --soft: #9a948a; --line: #38352f; --thread: #ff8a7a; --card: #1e1d1a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 19px/1.62 Charter, "Iowan Old Style", "Source Serif 4", Georgia, serif; }
+header, main { max-width: 1320px; margin: 0 auto; padding: 0 32px; }
+header { padding-top: 28px; }
+#strip { display: block; width: 100%; height: 74px; overflow: visible; }
+#strip rect { fill: var(--soft); opacity: .38; }
+#strip .cited { stroke: var(--thread); stroke-width: 1.5; }
+#strip circle { fill: var(--thread); cursor: pointer; }
+#strip text { fill: var(--soft); font: 11px ui-monospace, Menlo, Consolas, monospace; }
+#sum { color: var(--soft); font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; margin: 10px 0 0; }
+main { display: grid; grid-template-columns: minmax(0, 33em) minmax(0, 1fr); gap: 60px; padding-bottom: 30vh; }
+h1 { font-size: 2.1em; line-height: 1.14; letter-spacing: -.015em; margin: 1.1em 0 .7em; text-wrap: balance; }
+h2 { font-size: 1.2em; margin: 2.2em 0 .5em; }
+article p, article li, article blockquote { overflow-wrap: anywhere; }
+article blockquote { margin: 1.4em 0; padding-left: 1.1em; border-left: 2px solid var(--line); }
+article table { border-collapse: collapse; font-size: .82em; } article td, article th { text-align: left; padding: .3em .9em .3em 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--thread); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+a:hover, a.on { color: var(--thread); }
+aside { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto; margin-top: 5.6em; }
+.message { background: var(--card); border: 1px solid var(--line); padding: 16px 18px; margin-bottom: 14px; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+.message .top { color: var(--soft); border-bottom: 1px solid var(--line); padding-bottom: 9px; margin-bottom: 11px; }
+.message .top b { color: var(--ink); font-weight: 600; }
+.message pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 46vh; overflow: auto; }
+.message .q { color: var(--soft); }
+mark { background: none; color: var(--thread); font-weight: 600; }
+.message button { margin-top: 10px; padding: 0; border: 0; background: none; color: var(--soft); font: inherit; text-decoration: underline; cursor: pointer; }
+#strip .n { fill: var(--paper); font-size: 9px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.file { margin: 1.4em 0; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; } .file summary { cursor: pointer; color: var(--soft); }
+.file table, .file pre { display: block; max-height: 70vh; overflow: auto; font: inherit; }
+.hint { color: var(--soft); font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+@media (max-width: 900px) {
+  body { font-size: 18px; } header, main { padding-left: 20px; padding-right: 20px; }
+  main { display: block; } aside { display: none; } .message { margin: 12px 0 18px; }
+}
+@media print { aside, #strip { display: none; } main { display: block; } }
+</style>
+<header><svg id="strip" aria-hidden="true"></svg><p id="sum"></p></header>
+<main><article><!--STORY--></article><aside aria-live="polite"></aside></main>
+<script>
+const data = /*DATA*/;
+const plain = s => s.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/\u00a0/g, " ").toLowerCase();
+const unspaced = /[\u3005-\u3007\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff66-\uff9f]/;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const article = document.querySelector("article"), aside = document.querySelector("aside"), narrow = matchMedia("(max-width: 900px)");
+
+// Where a quotation sits in a message, allowing for the message's own line breaks and quote marks.
+function find(body, quote) {
+  // Japanese, Chinese and Korean have no spaces: a quotation there is one "word", and the message may break its line anywhere inside it.
+  const words = plain(quote).replace(/^[\s.,;:!?]+|[\s.,;:!?]+$/g, "").split(/\s+/).map(w => [...w].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(unspaced.test(w) ? "[\\s>|]*" : ""));
+  if (words.length < 2 && !(unspaced.test(quote) && quote.length > 3)) return null;
+  const m = new RegExp(words.join("[\\s>|]+")).exec(plain(body));
+  return m && [m.index, m.index + m[0].length];
+}
+
+function card(i, near, first) {
+  const m = data.messages[i], box = el("section", "message"), top = el("div", "top"), pre = el("pre");
+  top.append(el("b", "", m.title || "(no subject)"), el("br"), [m.date ? m.date.slice(0, 10) : "", m.place].filter(Boolean).join("  ·  ") + "  ·  ");
+  const a = el("a", "", "see it there"); a.href = m.url; top.append(a);
+  const places = qs => qs.flatMap(q => q.split(/…|\.\.\.|\[[^\]]*\]/)).map(q => find(m.body, q)).filter(Boolean);
+  // `first` is what the link that was clicked quotes: the card opens there. The paragraph's other quotations are marked too.
+  const clicked = places(first), spots = [...clicked, ...places(near)].sort((x, y) => x[0] - y[0]).filter((s, k, all) => !k || s[0] >= all[k - 1][1]);
+  const long = m.body.length > 6000, more = long && el("button", "", `show all ${m.body.length.toLocaleString()} characters`);
+  function fill(whole) {
+    // A long page or a month of a mailing list is shown as the stretches around the words that matter.
+    let parts = [[0, m.body.length]];
+    if (long && !whole) {
+      parts = [];
+      for (const [s, e] of spots.length ? spots : [[0, 0]]) {
+        const from = Math.max(0, s - 700), to = Math.min(m.body.length, e + 1500), last = parts[parts.length - 1];
+        if (last && from <= last[1]) last[1] = Math.max(last[1], to); else parts.push([from, to]);
+      }
+    }
+    pre.replaceChildren();
+    parts.forEach(([from, to], k) => {
+      if (from) pre.append(el("span", "q", k ? "\n\n…\n\n" : "…"));
+      let at = from;
+      for (const [s, e] of spots) {
+        if (s < at || e > to) continue;
+        pre.append(m.body.slice(at, s), el("mark", clicked.some(c => c[0] === s) ? "first" : "", m.body.slice(s, e))); at = e;
+      }
+      pre.append(m.body.slice(at, to));
+    });
+    if (parts[parts.length - 1][1] < m.body.length) pre.append(el("span", "q", "…"));
+    if (more) more.hidden = whole;
+    requestAnimationFrame(() => { const k = pre.querySelector("mark.first") || pre.querySelector("mark"); if (k) pre.scrollTop = Math.max(0, k.offsetTop - pre.offsetTop - 60); });
+  }
+  if (more) more.addEventListener("click", () => fill(true));
+  fill(false); box.append(top, pre, ...(more ? [more] : []));
+  return box;
+}
+
+const blocks = [...article.children].filter(b => b.querySelector("[data-m]"));
+const said = t => [...t.matchAll(/“([^”]+)”|"([^"]+)"|„([^“”]+)[“”]|«\s*([^»]+?)\s*»|「([^」]+)」|『([^』]+)』/g)].map(m => m.slice(1).find(Boolean));
+const quotes = b => b.tagName === "BLOCKQUOTE" ? [...b.textContent.split("\n"), ...said(b.textContent)] : said(b.textContent);
+let shown = null;
+function open(b, only) {
+  const links = [...b.querySelectorAll("[data-m]")];
+  document.querySelectorAll("a.on").forEach(a => a.classList.remove("on"));
+  const ids = [...new Set((only ? [only] : links).map(a => +a.dataset.m))];
+  links.filter(a => ids.includes(+a.dataset.m)).forEach(a => a.classList.add("on"));
+  const cards = ids.map(i => card(i, quotes(b), only ? said(only.textContent) : []));
+  if (narrow.matches) { document.querySelectorAll("article .message").forEach(x => x.remove()); b.after(...cards); }
+  else { aside.replaceChildren(...cards); aside.scrollTop = 0; }
+  shown = b;
+}
+article.addEventListener("click", e => {
+  const f = e.target.closest('a[href^="#file-"]'); if (f) document.querySelector(f.getAttribute("href")).open = true;
+  const a = e.target.closest("[data-m]"); if (!a || e.metaKey || e.ctrlKey) return;
+  e.preventDefault(); open(blocks.find(b => b.contains(a)), a);
+});
+function follow() {
+  if (narrow.matches || !blocks.length) return;
+  const b = blocks.reduce((best, b) => b.getBoundingClientRect().top < innerHeight * .42 ? b : best, blocks[0]);
+  if (b !== shown) open(b);
+}
+addEventListener("scroll", follow, { passive: true }); addEventListener("resize", follow); follow();
+
+// Every message collected, month by month, with the ones this story rests on.
+const svg = document.getElementById("strip"), NS = "http://www.w3.org/2000/svg", num = n => n.toLocaleString();
+const mk = (t, o, text) => { const e = document.createElementNS(NS, t); for (const k in o) e.setAttribute(k, o[k]); if (text) e.textContent = text; svg.append(e); return e; };
+const cited = data.messages.map((m, i) => [m.date, i]).filter(x => /^\d{4}-\d\d/.test(x[0]));
+const pos = d => +d.slice(0, 4) * 12 + +d.slice(5, 7) - 1, all = [...Object.keys(data.months), ...cited.map(c => c[0])].map(pos);
+function draw() {
+  svg.replaceChildren(); if (!all.length) { svg.style.display = "none"; return; }
+  const W = svg.clientWidth, lo = Math.floor(Math.min(...all) / 12) * 12, hi = Math.max(...all) + 1, x = p => (p - lo) / (hi - lo) * W, top = Math.max(1, ...Object.values(data.months));
+  for (const k in data.months) { const h = Math.max(1, Math.sqrt(data.months[k] / top) * 40); mk("rect", { x: x(pos(k)), y: 56 - h, width: Math.max(.6, W / (hi - lo) - .4), height: h }); }
+  const years = (hi - lo) / 12, step = years > 60 ? 20 : years > 24 ? 5 : years > 10 ? 2 : 1;
+  for (let y = Math.ceil(lo / 12 / step) * step; y * 12 < hi - 6; y += step) mk("text", { x: x(y * 12), y: 71 }, String(y));
+  // Messages too close in time to tell apart at this width share one mark, which says how many and steps through them.
+  const marks = [];
+  for (const [d, i] of [...cited].sort((a, b) => pos(a[0]) - pos(b[0]))) {
+    const last = marks[marks.length - 1];
+    if (last && x(pos(d)) - last.x < 13) last.ids.push(i); else marks.push({ x: x(pos(d)), ids: [i] });
+    mk("line", { class: "cited", x1: x(pos(d)), x2: x(pos(d)), y1: 8, y2: 56 });
+  }
+  for (const { x: cx, ids } of marks) {
+    const c = mk("circle", { cx, cy: 7, r: ids.length > 1 ? 6.5 : 4 });
+    if (ids.length > 1) mk("text", { class: "n", x: cx, y: 10 }, String(ids.length));
+    let turn = 0;
+    c.addEventListener("click", () => { const a = article.querySelector(`[data-m="${ids[turn++ % ids.length]}"]`), b = blocks.find(b => b.contains(a)); b.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => open(b, a), 500); });
+  }
+}
+draw(); addEventListener("resize", draw);
+const unit = data.scope ? "distinct messages" : "archive entries";
+const scope = data.scope === "cited" ? " cited here" : "";
+document.getElementById("sum").textContent = (data.total ? `${num(data.total)} ${unit} in ${num(data.places)} place${data.places === 1 ? "" : "s"}${scope}. ` : "") + `The story rests on ${num(data.messages.length)} messages and pages, each shown beside the words that use it.`;
+</script>
+</html>

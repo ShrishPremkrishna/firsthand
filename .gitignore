@@ -1,0 +1,6 @@
+library/
+stories/
+example/story.html
+__pycache__/
+*.pyc
+.DS_Store

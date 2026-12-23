@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Finds what people told each other, keeps it on this computer, and checks a story against it. Needs only Python 3."""
+import argparse
+import collections
+import shutil
+import sqlite3
+import subprocess
+import sys
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from tools import library, lists, pages, places, room, search, story, web
+from tools import print as printed  # noqa: E402
+
+
+def thread(a):
+    db = library.connect()
+    row = db.execute("select thread from posts where n = ? or url = ?", (a.post if a.post.isdigit() else -1, a.post)).fetchone()
+    if not row:
+        sys.exit("That isn't in the library.")
+    got = db.execute("select n, place, date, who, title, body, url from posts where thread = ? order by date, n", row).fetchall()
+    for n, place, date, who, title, body, url in got:
+        print(f"[{n}] {date} {place}, {'person ' + who if who else 'writer unknown'}: {title}\n{url}\n{(body if a.quotes else library.own(body)).strip()}\n")
+    print(f"({len(got)} messages by {len({r[3] for r in got if r[3]})} people" + (", not counting writers we can't tell apart)" if any(not r[3] for r in got) else ")"))
+
+
+def shelves(a):
+    db = library.connect()
+    about = {p: (state, note) for p, state, note in db.execute("select place, state, note from places")}
+    years = collections.defaultdict(list)
+    for p, y, c in db.execute("select place, substr(date,1,4), count(*) from posts group by 1, 2"):
+        years[p].append((y, c))
+    for p in sorted(p for p, (state, _) in about.items() if p not in years and state != "done"):
+        print(f"{p}: nothing yet  (NOT FINISHED: `get` it again to carry on)")
+    for p in sorted(years):
+        people = db.execute("select count(distinct who) from posts where place = ? and who <> ''", (p,)).fetchone()[0]
+        state, note = about.get(p, ("", ""))
+        print(f"{p}: {sum(c for _, c in years[p]):,} messages by {people:,} people" + ("" if state == "done" else "  (NOT FINISHED: `get` it again to carry on)"))
+        if note:
+            print(f"    {note}")
+        print("    " + "  ".join(f"{y or 'undated'} {c / 1000:.1f}k" if c > 999 else f"{y or 'undated'} {c}" for y, c in years[p]))
+    size = sum(f.stat().st_size for f in library.FILE.parent.glob(library.FILE.name + "*"))
+    print(f"\nThe library takes {size / 1e9:.1f} GB, and this disk has {shutil.disk_usage(library.FILE.parent).free / 1e9:.0f} GB free.")
+
+
+def sql(a):
+    for row in library.connect().execute(a.query):
+        print("\t".join("" if v is None else str(v) for v in row))
+
+
+def history(a):
+    was = None
+    for t, said, copy in pages.history(a.url, a.phrase, say=print):
+        print(f"{t[:4]}-{t[4:6]}-{t[6:8]}  {'' if said is None else 'says it' if said else 'does not':8}  {'<- changed since the copy above  ' if None not in (said, was) and said != was else ''}{copy}", flush=True)
+        was = was if said is None else said
+
+
+def get_one(job):
+    place, only, archived = job
+    try:
+        places.get(place, only, archived)
+        return True
+    except (SystemExit, web.Blocked, OSError, ValueError) as e:
+        print(f"{place}: {'the site asks programs to stay out' if isinstance(e, web.Blocked) else e}", flush=True)
+
+
+def get(a):
+    jobs = [(p, a.only, a.archived) for p in a.place]
+    if len(jobs) == 1:
+        done = [get_one(jobs[0])]
+    else:
+        # Each in a process of its own, started as anyone would start it: Python's process pools ask the system for things an agent's sandbox refuses.
+        more = ([f"--only={a.only}"] if a.only else []) + (["--archived"] if a.archived else [])
+        with ThreadPoolExecutor(3) as ex:
+            done = list(ex.map(lambda p: subprocess.run([sys.executable, str(HERE / "firsthand"), "get", *more, "--", p]).returncode == 0, a.place))
+    failed = [p for p, ok in zip(a.place, done) if not ok]
+    if failed:
+        sys.exit(f"Not collected: {', '.join(failed)}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="./firsthand", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("places", help="find newsgroups, forums and archives by the words in their names")
+    p.add_argument("words", nargs="+")
+    p.set_defaults(run=lambda a: places.find(a.words))
+    p = sub.add_parser("get", help="collect everything ever said in a place")
+    p.add_argument("place", nargs="+")
+    p.add_argument("--only", help="on a board, just the conversations whose titles match this pattern (with --archived, whose addresses do)")
+    p.add_argument("--archived", action="store_true", help="for a board that has gone: read the Internet Archive's copies")
+    p.set_defaults(run=get)
+    p = sub.add_parser("search", help='search what\'s been collected: \'"party line" AND (fire OR siren)\'')
+    p.add_argument("query", nargs="?", default="")
+    p.add_argument("--regex", help="match a pattern in the whole message instead of, or as well as, words")
+    p.add_argument("--place", action="append", help="only here; * matches anything")
+    p.add_argument("--since", help="from this year, month or day: 1999, 1999-02, 1999-02-05")
+    p.add_argument("--until", help="to the end of this year, month or day")
+    p.add_argument("--who", help="only messages with this writer label")
+    p.add_argument("--order", choices=["best", "old", "new", "random"], default="best")
+    p.add_argument("--show", type=int, default=20)
+    p.add_argument("--count", action="store_true", help="show counts and archive coverage without excerpts")
+    p.set_defaults(run=search.run)
+    p = sub.add_parser("thread", help="read a whole conversation")
+    p.add_argument("post"), p.add_argument("--quotes", action="store_true", help="keep the lines people quoted from each other")
+    p.set_defaults(run=thread)
+    p = sub.add_parser("library", help="what's been collected, and what's missing from it")
+    p.set_defaults(run=shelves)
+    p = sub.add_parser("sql", help="ask the library anything (read-only)")
+    p.add_argument("query")
+    p.set_defaults(run=sql)
+    p = sub.add_parser("add", help="put messages your own program collected into the library: JSON lines with body, url, date, author, title, thread")
+    p.add_argument("file"), p.add_argument("--as", dest="name", required=True)
+    p.set_defaults(run=lambda a: lists.add_file(a.file, a.name))
+    p = sub.add_parser("page", help="read one web page")
+    p.add_argument("url")
+    p.set_defaults(run=lambda a: print(*pages.read(a.url), sep="\n\n"))
+    p = sub.add_parser("history", help="old copies of a page, and when it started or stopped saying something")
+    p.add_argument("url"), p.add_argument("phrase", nargs="?")
+    p.set_defaults(run=history)
+    p = sub.add_parser("print", help="search inside millions of scanned books, magazines and manuals, and keep the passages")
+    p.add_argument("query"), p.add_argument("--show", type=int, default=20), p.add_argument("--since"), p.add_argument("--until")
+    p.set_defaults(run=lambda a: printed.search(a.query, a.show, a.since, a.until))
+    p = sub.add_parser("check", help="is every quotation in a story really in what it links to?")
+    p.add_argument("story")
+    p.add_argument("--live", action="store_true", help="check against the sites now, leaving saved copies alone")
+    p.set_defaults(run=lambda a: sys.exit(0 if story.check(a.story, live=a.live) else 1))
+    p = sub.add_parser("show", help="a story as a page, with the messages it rests on beside it")
+    p.add_argument("story"), p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(run=lambda a: story.show(a.story, not a.no_browser))
+    p = sub.add_parser("open", help="the reading room: wander through everything collected, in your browser")
+    p.add_argument("--port", type=int, default=0), p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(run=lambda a: room.serve(a.port, not a.no_browser))
+    a = ap.parse_args()
+    try:
+        a.run(a)
+    except web.Blocked as e:
+        sys.exit(f"That site asks programs to stay out: {e}")
+    except urllib.error.HTTPError as e:
+        sys.exit(f"The site refused, or has no such page (error {e.code}): {e.url}")
+    except sqlite3.OperationalError as e:
+        sys.exit(f"The library couldn't run that: {e}")
+    except (OSError, ValueError) as e:
+        if isinstance(e, BrokenPipeError):
+            sys.stderr.close()
+            sys.exit()
+        sys.exit(f"That didn't work: {e}")
+
+
+# A Mac starts each helper by reading this file again, so nothing may run just because it was read.
+if __name__ == "__main__":
+    main()
